@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>کتابخانه من</title>
+<link rel="icon" href="library-assets/library.ico">
+<link rel="stylesheet" href="library-assets/app.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" data-go="home" aria-label="خانه">
+    <span class="logo" aria-hidden="true"></span><span>کتابخانه من</span>
+  </button>
+  <nav class="tabs" aria-label="بخش‌ها">
+    <button data-go="home">خانه</button>
+    <button data-go="browse">کاوش</button>
+    <button data-go="shelves">قفسه‌های من</button>
+    <button data-go="notes">نشانک‌ها و یادداشت‌ها</button>
+    <button data-go="videos">ویدیوها</button>
+  </nav>
+  <label class="search"><span class="sr">جستجو</span>
+    <input id="q" type="search" placeholder="جستجوی عنوان، نویسنده، مترجم…" autocomplete="off">
+  </label>
+  <div class="actions">
+    <button class="btn primary" id="addBtn"></button>
+    <button class="icon" id="themeBtn" aria-label="حالت روشن یا تاریک"></button>
+    <button class="icon" id="setBtn" aria-label="تنظیمات و پوشه"></button>
+  </div>
+</header>
+<div id="banner" hidden></div>
+<main id="view" tabindex="-1"></main>
+<div id="overlay" hidden></div>
+<div id="reader" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="pickPdf" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="pickDir" webkitdirectory multiple hidden>
+<input type="file" id="pickImg" accept="image/*" hidden>
+<input type="file" id="pickJson" accept="application/json,.json" hidden>
+<script src="library-assets/pdf.min.js"></script>
+<script src="library-assets/catalog.js"></script>
+<script src="library-assets/videos-data.js"></script>
+<script src="library-assets/app.js"></script>
+</body>
+</html>
