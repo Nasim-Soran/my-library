@@ -454,11 +454,11 @@ function ask(msg, opt = {}) {
   return new Promise(done => {
     const prev = ov.hidden ? null : ov.innerHTML;
     const box = document.createElement('div'); box.className = 'askbox';
-    box.innerHTML = `<div class="modal narrow" role="dialog" aria-modal="true"><div class="modal-body"><p style="margin-top:0">${esc(msg)}</p>${opt.input ? `<input class="inp" style="width:100%" value="${esc(opt.value || '')}">` : ''}<div class="btns"><button class="btn ${opt.danger ? 'danger' : 'primary'}" data-ok>${esc(opt.ok || 'تأیید')}</button><button class="btn ghost" data-no>انصراف</button></div></div></div>`;
+    box.innerHTML = `<div class="modal narrow" role="dialog" aria-modal="true"><div class="modal-body"><p style="margin-top:0">${esc(msg)}</p>${opt.input ? `<input class="inp" style="width:100%" value="${esc(opt.value || '')}">` : ''}<div class="btns"><button class="btn ${opt.danger ? 'danger' : 'primary'}" data-ok>${esc(opt.ok || 'تأیید')}</button>${opt.alt ? `<button class="btn" data-alt>${esc(opt.alt)}</button>` : ''}<button class="btn ghost" data-no>انصراف</button></div></div></div>`;
     document.body.appendChild(box);
     const inp = $('input', box); (inp || $('[data-ok]', box)).focus(); if (inp) inp.select();
     const end = v => { box.remove(); done(v); };
-    box.addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('[data-ok]')) end(inp ? inp.value : true); else if (e.target.closest('[data-no]') || e.target === box) end(inp ? null : false); });
+    box.addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('[data-ok]')) end(inp ? inp.value : true); else if (e.target.closest('[data-alt]')) end('alt'); else if (e.target.closest('[data-no]') || e.target === box) end(inp ? null : false); });
     box.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') end(inp ? inp.value : true); if (e.key === 'Escape') end(inp ? null : false); });
     void prev;
   });
@@ -639,7 +639,9 @@ async function openReader(id, page) {
   R.page = Math.min(Math.max(1, page || R.s.page || 1), R.n);
   if (R.s.status === 'unread') R.s.status = 'reading';
   R.s.lastRead = Date.now(); save();
-  R.text = await loadText(b.id); R.mode = R.text && R.s.mode !== 'pages' ? 'text' : 'pages'; RE.dataset.mode = R.mode;
+  R.text = await loadText(b.id); R.ocr = null;
+  if (!R.text) { const o = await ocrLoad(b.id); if (o && Object.keys(o.pages).length) { R.ocr = o; R.text = ocrBlocks(o); if (o.engine && !o.done) setTimeout(() => ocrRun(b), 800); } }
+  R.mode = R.text && R.s.mode !== 'pages' ? 'text' : 'pages'; RE.dataset.mode = R.mode;
   bars(); render(); $('.stage', RE).focus();
   if (R.text && !DB.settings.textTip) { DB.settings.textTip = 1; save(); toast('این کتاب نسخه متنی دارد. با دکمه «متن / صفحه اصلی» بینشان جابه‌جا شو.'); }
   R.timer = setInterval(() => { if (!document.hidden) { R.s.readSeconds = (R.s.readSeconds || 0) + 15; save(); } }, 15000);
@@ -679,7 +681,8 @@ function bars() {
    <div class="ttl">${esc(b.title)}<small>${esc(names(b.author))}</small></div>
    <button class="r-btn ${R.panel ? 'on' : ''}" data-r="panel" aria-label="فهرست و نشانک‌ها" title="فهرست و نشانک‌ها (T)">${ic('list')}</button>
    <button class="r-btn ${bm ? 'on' : ''}" data-r="bm" aria-label="نشانک" title="نشانک (B)">${ic('bookmark')}</button>
-   ${R.text ? `<button class="btn sm" data-r="mode" title="جابه‌جایی بین متن و صفحه اصلی">${ic(R.mode === 'text' ? 'page' : 'type')} ${R.mode === 'text' ? 'صفحه اصلی' : 'متن'}</button>` : ''}
+   ${R.text ? `<button class="btn sm" data-r="mode" title="جابه‌جایی بین متن و صفحه اصلی">${ic(R.mode === 'text' ? 'page' : 'type')} ${R.mode === 'text' ? 'صفحه اصلی' : 'متن'}</button>` : `<button class="btn sm" data-r="ocr" title="متن تمیز و مرتب از روی صفحه‌های اسکن‌شده بساز">${ic('type')} متن تمیز</button>`}
+   ${OCR.job && OCR.job.b === R.b ? `<span class="ocrp" title="ساختن متن تمیز">${OCR.job.by === 'claude' ? 'Claude' : 'OCR'}: ${fa(OCR.job.done)} از ${fa(R.n)}</span>` : ''}
    ${R.mode === 'text' ? '' : `<button class="r-btn ${R.hl ? 'on' : ''}" data-r="hl" aria-label="هایلایت" title="هایلایت: روی صفحه بکش (H)">${ic('hl')}</button>`}
    ${R.hl ? `<span class="colors">${COLORS.map(c => `<button data-color="${c}" class="${c === R.color ? 'on' : ''}" style="background:${c}" aria-label="رنگ"></button>`).join('')}</span>` : ''}
    <button class="r-btn" data-r="note" aria-label="یادداشت" title="یادداشت برای این صفحه">${ic('note')}</button><span class="r-sep"></span>
@@ -761,6 +764,130 @@ function showView(v, quiet) {
   $('.tview .ribbon', RE).hidden = !R.s.bookmarks.some(m => m.page === R.page);
   $$('.selbar', RE).forEach(x => x.remove());
   save(); bars(); if (R.panel && R.ptab !== 'sr') drawPanel();
+}
+/* ---------- clean text for scanned books ---------- */
+// Reads every page image and turns it into clean, reflowable text that opens in text mode.
+// With Claude (your API key, or the Claude app) each page is read and corrected by Claude; otherwise the free built-in OCR (Tesseract) reads it.
+// The text is kept for each book in this browser, so it is made only once.
+const OCR = { job: null, tess: null };
+const TESS_JS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+const ocrLoad = async id => { try { return (await idbGet('kv', 'ocr:' + id)) || null; } catch (e) { return null; } };
+const ocrSave = (id, o) => idbPut('kv', 'ocr:' + id, o).catch(e => console.warn('ocr save', e));
+async function ocrCanvas(n, w = 1500) { // one screen page (or half of a double-page scan) as a picture
+  const m = pdfOf(n), pg = await R.doc.getPage(m.p), side = halfSide(m), v1 = pg.getViewport({ scale: 1 });
+  const s = Math.min(4, (side ? 2 : 1) * w / v1.width), full = pg.getViewport({ scale: s });
+  const vp = side ? pg.getViewport({ scale: s, offsetX: side === 'R' ? -full.width / 2 : 0 }) : full, c = document.createElement('canvas');
+  c.width = Math.floor(side ? full.width / 2 : full.width); c.height = Math.floor(vp.height);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: ctx, viewport: vp }).promise; return c;
+}
+const OCR_PROMPT = `This image is one page of a scanned Persian book. Write out the text of the page as clean text.
+- Copy the words exactly as printed. Use the image to repair damage from a bad scan (broken or joined letters, missing dots), but do not reword, modernize or summarize anything.
+- Use Persian letters (ی ک), the Persian comma «،» and a zero-width non-joiner (‌) where the book joins parts of a word such as «می‌شود».
+- Leave out the running header at the top of the page and the page number.
+- Put each paragraph on one line and leave a blank line between paragraphs. Join the lines of a paragraph, even when it continues from the previous page.
+- Start a chapter or section title line with "# ". Put footnotes last, each line starting with "> ".
+- If the page has no text (blank page, picture or cover), answer only: [empty]
+Answer with the page text and nothing else.`;
+async function ocrClaude(c) {
+  const url = c.toDataURL('image/jpeg', .85);
+  if (HOST && HOST.sample) { const r = await HOST.sample(OCR_PROMPT, { modelTier: 'default', images: [await (await fetch(url)).blob()] }); return r.text; }
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': aiKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: AI_MODEL, max_tokens: 3000, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: url.split(',')[1] } }, { type: 'text', text: OCR_PROMPT }] }] })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const er = new Error('api: ' + ((j.error && j.error.message) || r.status)); er.status = r.status; throw er; }
+  return (j.content || []).map(x => x.text || '').join('');
+}
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('offline')); document.head.appendChild(s); }); }
+async function ocrTess(c) {
+  if (!OCR.tess) OCR.tess = (async () => { if (!window.Tesseract) await loadScript(TESS_JS); return Tesseract.createWorker('fas'); })().catch(e => { OCR.tess = null; throw e; });
+  const w = await OCR.tess; return (await w.recognize(c)).data.text;
+}
+const DIGITS = /[0-9۰-۹٠-٩]/;
+function ocrNorm(s) {
+  return s.replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/ة/g, 'ۀ').replace(/[ٌٍ]/g, '')
+    .replace(/\s*,\s*/g, '، ').replace(/\s*;\s*/g, '؛ ').replace(/\?/g, '؟')
+    .replace(/([^\sا«(])[»ء](?=\s)/g, '$1،').replace(/(\S)\s+([،؛.:؟!])/g, '$1$2')
+    .replace(/\u200c+/g, '\u200c').replace(/[ \t]+/g, ' ').trim();
+}
+function ocrBlocks(o) { // page texts -> text-mode blocks: ['h', page, text] or [page, text, page, text…]
+  const nums = Object.keys(o.pages).map(Number).sort((x, y) => x - y), key = l => l.replace(/[0-9۰-۹٠-٩\s.\-]/g, '').slice(0, 12);
+  const firsts = {}; nums.forEach(n => { const p = o.pages[n]; if (p.by !== 'claude') { const f = key((p.t.split('\n').find(l => l.trim()) || '')); firsts[f] = (firsts[f] || 0) + 1; } });
+  const END = /[.!؟?:»)…]$/, out = []; let cur = null;
+  const push = () => { if (cur) out.push(cur); cur = null; };
+  for (const n of nums) {
+    const p = o.pages[n]; let paras = [];
+    if (p.by === 'claude') {
+      if (/^\s*\[empty\]\s*$/.test(p.t)) continue;
+      paras = p.t.split(/\n\s*\n|\n(?=#|>)/).map(x => x.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean).map(x => /^#/.test(x) ? { h: ocrNorm(x.replace(/^#+\s*/, '')) } : ocrNorm(x.replace(/^>\s*/, '')));
+    } else {
+      const ls = p.t.split('\n').map(l => l.trim());
+      while (ls.length && !ls[0]) ls.shift(); while (ls.length && !ls[ls.length - 1]) ls.pop();
+      if (ls.length && ls[0].length < 60 && ((firsts[key(ls[0])] || 0) >= 4 && key(ls[0]).length >= 3 || DIGITS.test(ls[0]) && key(ls[0]).length < 30)) ls.shift();
+      while (ls.length && (/^[0-9۰-۹٠-٩\s\-–.]*$/.test(ls[ls.length - 1]) || ls[ls.length - 1].length <= 2)) ls.pop();
+      let buf = []; ls.concat('').forEach(l => { if (l) buf.push(l); else if (buf.length) { paras.push(ocrNorm(buf.join(' '))); buf = []; } });
+      if ((paras.join('').match(/[\u0600-\u06FF]/g) || []).length < 40) continue;
+      paras = paras.map(t => t.length < 45 && !END.test(t) && paras.length > 1 ? { h: t } : t);
+    }
+    paras.forEach((t, i) => {
+      if (typeof t === 'object') { push(); out.push(['h', n, t.h]); return; }
+      if (i === 0 && cur && !END.test(cur[cur.length - 1])) { cur.push(n, t); return; }
+      push(); cur = [n, t];
+    });
+  }
+  push(); return out;
+}
+async function ocrStart() {
+  const b = R.b, o = (await ocrLoad(b.id)) || { pages: {} };
+  let by = 'tess';
+  if (aiReady()) {
+    const left = R.n - Object.keys(o.pages).length, cost = Math.max(1, Math.round(left * .02));
+    const msg = HOST && HOST.sample
+      ? `برای متن تمیز، Claude هر ${fa(left)} صفحه را می‌خواند و غلط‌هایش را درست می‌کند. این کار از سهمیه استفاده Claude تو کم می‌کند. نسخه رایگان سریع‌تر است ولی غلط بیشتری دارد.`
+      : `برای متن تمیز، Claude هر ${fa(left)} صفحه را می‌خواند و غلط‌هایش را درست می‌کند؛ با کلید API تو حدود ${fa(cost)} دلار هزینه دارد (هر صفحه حدود ۲ سنت). نسخه رایگان هزینه‌ای ندارد ولی غلط بیشتری دارد.`;
+    const a = await ask(msg, { ok: 'با Claude (بهترین کیفیت)', alt: 'رایگان' });
+    if (!a) return; by = a === true ? 'claude' : 'tess';
+  }
+  o.engine = by; o.done = false; await ocrSave(b.id, o); R.ocr = o;
+  toast('ساختن متن تمیز شروع شد. از صفحه‌ای که هستی جلو می‌رود و هر صفحه که آماده شود، در حالت متن دیده می‌شود.');
+  ocrRun(b);
+}
+async function ocrRun(b) {
+  if (OCR.job) return;
+  const o = R.ocr || (await ocrLoad(b.id)); if (!o) return;
+  const job = OCR.job = { b, by: o.engine, done: Object.keys(o.pages).length }; bars();
+  const order = []; for (let i = R.page; i <= R.n; i++) order.push(i); for (let i = 1; i < R.page; i++) order.push(i);
+  let fails = 0, since = 0, shown = !!(R.text && R.text.length);
+  const refresh = open => {
+    R.text = ocrBlocks(o); if (!R.open || R.b !== b) return;
+    if (open && R.text.length && R.mode !== 'text') { R.mode = 'text'; R.s.mode = 'text'; RE.dataset.mode = 'text'; }
+    if (R.mode === 'text' && R.text.length) drawText(); bars();
+  };
+  const todo = order.filter(n => !o.pages[n]), conc = o.engine === 'claude' ? 3 : 1; // Claude reads three pages at a time
+  for (let k = 0; k < todo.length; k += conc) {
+    if (!R.open || R.b !== b) break;
+    const batch = todo.slice(k, k + conc);
+    const res = await Promise.allSettled(batch.map(async n => { const c = await ocrCanvas(n); return o.engine === 'claude' ? ocrClaude(c) : ocrTess(c); }));
+    const bad = res.find(r => r.status === 'rejected');
+    res.forEach((r, x) => { if (r.status === 'fulfilled') { o.pages[batch[x]] = { t: r.value, by: o.engine }; job.done++; since++; } });
+    if (bad) {
+      const e = bad.reason || {}; console.warn('ocr', e);
+      if (e.status === 401 || e.status === 403) { toast('کلید Claude پذیرفته نشد. از تنظیمات بررسی کن.'); break; }
+      if (e.message === 'offline') { toast('ابزار OCR بارگیری نشد. اینترنت را بررسی کن.'); break; }
+      if (++fails >= 3) { toast('ساختن متن متوقف شد. بعداً دوباره «متن تمیز» را بزن.'); break; }
+      await new Promise(r => setTimeout(r, 5000 * fails)); k -= conc; continue; // try the same pages again
+    }
+    fails = 0;
+    if (!shown) { if (ocrBlocks(o).length) { shown = true; await ocrSave(b.id, o); refresh(true); } else bars(); continue; } // first text ready: open it
+    if (since >= 6) { since = 0; await ocrSave(b.id, o); if (R.mode !== 'text' || !R.tv || R.tv.cur >= R.tv.views - 2) refresh(); else { R.text = ocrBlocks(o); bars(); } }
+    else bars();
+  }
+  o.done = Object.keys(o.pages).length >= R.n || o.done; await ocrSave(b.id, o);
+  OCR.job = null;
+  if (R.open && R.b === b) { refresh(); if (o.done) toast('متن تمیز این کتاب کامل شد.'); }
 }
 function openTset() {
   $$('.tset', RE).forEach(x => x.remove());
@@ -948,6 +1075,7 @@ function readerAction(a, el) {
     case 'note': R.panel = true; R.ptab = 'nt'; drawPanel(); bars(); setTimeout(() => $('#ntText') && $('#ntText').focus(), 30); break;
     case 'addnote': { const t = $('#ntText').value.trim(); if (!t) return; R.s.notes.push({ page: visible()[0], text: t, at: Date.now() }); save(); drawPanel(); toast('یادداشت ذخیره شد'); break; }
     case 'panel': R.panel = !R.panel; drawPanel(); bars(); render(); break;
+    case 'ocr': ocrStart(); break;
     case 'mode': R.mode = R.mode === 'text' ? 'pages' : 'text'; R.s.mode = R.mode; RE.dataset.mode = R.mode; R.hl = false; $$('.pop', RE).forEach(p => p.remove()); save(); bars(); render(); if (R.panel) drawPanel(); break;
     case 'tset': $('.tset', RE) ? $('.tset', RE).remove() : openTset(); break;
     case 'fsz+': case 'fsz-': S.tsize = Math.min(34, Math.max(14, (S.tsize || 20) + (a === 'fsz+' ? 2 : -2))); save(); drawText(); openTset(); break;

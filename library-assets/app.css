@@ -409,3 +409,4 @@ body.vp-open{overflow:hidden}
 .vera-dot{position:absolute;right:-21px;top:6px;width:12px;height:12px;border-radius:50%;background:var(--c,#a8742a);box-shadow:0 0 0 4px var(--bg,#faf7f2)}
 .vsub{margin-top:26px;padding-top:18px;border-top:1px dashed rgba(127,127,127,.35)}
 .vp-item small{display:block;opacity:.6;font-size:11px;margin-top:2px}
+.r-top .ocrp{font-size:12px;opacity:.75;white-space:nowrap;padding:0 6px}
